@@ -566,6 +566,86 @@ def sync_data(force_full: bool = False) -> dict:
     return new_cache
 
 
+
+def _align_index_to_dates(idx_map: dict, target_dates: list) -> list:
+    if not target_dates:
+        return []
+    sorted_pairs = sorted(
+        (d, v) for d, v in (idx_map or {}).items() if v is not None
+    )
+    out = []
+    ptr = 0
+    last_val = None
+    n = len(sorted_pairs)
+    for d in target_dates:
+        while ptr < n and sorted_pairs[ptr][0] <= d:
+            last_val = sorted_pairs[ptr][1]
+            ptr += 1
+        out.append(last_val if sorted_pairs and d >= sorted_pairs[0][0] else None)
+    return out
+
+
+def build_frontend_payload(cache: dict) -> dict:
+    """将缓存数据整理为前端高密度列式JSON结构（优先输出复权还原后的连续份额序列）"""
+    dates = cache["dates"]
+    raw_indices = cache.get("indices_data", {})
+    indices_series = {
+        code: [raw_indices.get(code, {}).get(day) for day in dates]
+        for code in (item["code"] for item in INDICES_META)
+    }
+
+    adj_source = cache.get("etf_adj_by_date", {})
+    raw_source = cache.get("etf_by_date", {})
+    etf_series = {}
+    for item in ETFS_META:
+        code = item["code"]
+        vals = []
+        for day in dates:
+            raw = raw_source.get(day, {}).get(code)
+            adjusted = adj_source.get(day, {}).get(code, raw)
+            vals.append(round(adjusted, 4) if raw is not None and adjusted is not None else None)
+        etf_series[code] = vals
+
+    broad_market = dict(cache.get("broad_market", {}))
+    b_dates = broad_market.get("dates", [])
+    broad_market["overlay_indices"] = {
+        "sh000001": {
+            "name": "上证指数",
+            "color": "#d9480f",
+            "values": _align_index_to_dates(raw_indices.get("sh000001", {}), b_dates),
+        },
+        "sh000852": {
+            "name": "中证1000指数",
+            "color": "#82c91e",
+            "values": _align_index_to_dates(raw_indices.get("sh000852", {}), b_dates),
+        },
+    }
+
+    return {
+        "updated_at": cache["updated_at"],
+        "start_date": cache["start_date"],
+        "end_date": cache["end_date"],
+        "total_days": cache["total_days"],
+        "dates": dates,
+        "calendar_errors": cache.get("calendar_errors", []),
+        "quote_refresh_unavailable": cache.get("quote_refresh_unavailable", {}),
+        "indices_meta": INDICES_META,
+        "etfs_meta": ETFS_META,
+        "indices_series": indices_series,
+        "etf_series": etf_series,
+        "broad_market": broad_market,
+    }
+
+
+
+
+
+
+
+
+
+
+
 def build_frontend_payload(cache: dict) -> dict:
     """将缓存数据整理为前端高密度列式JSON结构（优先输出复权还原后的连续份额序列）"""
     dates = cache["dates"]
@@ -695,218 +775,3 @@ if __name__ == "__main__":
     main()
 
 
-
-
-
-
-import json
-import re
-
-
-def normalize_to_base100(values, start_idx=0):
-    """按指定起点将序列归一到 100"""
-    if not values:
-        return []
-    start_idx = max(0, min(start_idx, len(values) - 1))
-    base = None
-    for i in range(start_idx, len(values)):
-        v = values[i]
-        if v is not None and v > 0:
-            base = v
-            break
-    if base is None:
-        for v in values:
-            if v is not None and v > 0:
-                base = v
-                break
-    if not base:
-        return [None for _ in values]
-    return [round((v / base) * 100.0, 2) if v is not None else None for v in values]
-
-
-def inject_ref_indices_to_tracker(html_path: str, ref_indices_payload: dict):
-    """
-    将 ref_indices_payload 注入 HTML：
-    ref_indices_payload 示例:
-    {
-        "dates": ["2024-01-02", ...],
-        "sh000001": [2962.28, ...],   # 上证指数
-        "sh000852": [6280.12, ...]    # 中证1000
-    }
-    """
-    with open(html_path, "r", encoding="utf-8") as f:
-        html = f.read()
-
-    data_script = f"""
-<script id="ref-index-overlay-data">
-window.REF_INDEX_OVERLAY = {json.dumps(ref_indices_payload, ensure_ascii=False)};
-</script>
-"""
-    runtime_script = """
-<script id="ref-index-overlay-runtime">
-(function () {
-  const payload = window.REF_INDEX_OVERLAY;
-  if (!payload || !Array.isArray(payload.dates) || !payload.dates.length) return;
-
-  function alignSeriesByDates(targetDates) {
-    const map000001 = new Map();
-    const map000852 = new Map();
-    payload.dates.forEach((d, idx) => {
-      map000001.set(d, payload.sh000001 ? payload.sh000001[idx] : null);
-      map000852.set(d, payload.sh000852 ? payload.sh000852[idx] : null);
-    });
-    return {
-      sh000001: targetDates.map(d => map000001.get(d) ?? null),
-      sh000852: targetDates.map(d => map000852.get(d) ?? null),
-    };
-  }
-
-  function calcBase100(rawArr, startIdx) {
-    if (!Array.isArray(rawArr) || !rawArr.length) return [];
-    const safeStart = Math.max(0, Math.min(startIdx || 0, rawArr.length - 1));
-    let base = null;
-    for (let i = safeStart; i < rawArr.length; i++) {
-      if (typeof rawArr[i] === "number" && rawArr[i] > 0) {
-        base = rawArr[i];
-        break;
-      }
-    }
-    if (base === null) {
-      for (let i = 0; i < rawArr.length; i++) {
-        if (typeof rawArr[i] === "number" && rawArr[i] > 0) {
-          base = rawArr[i];
-          break;
-        }
-      }
-    }
-    if (!base) return rawArr.map(() => null);
-    return rawArr.map(v => (typeof v === "number" && v > 0 ? Number(((v / base) * 100).toFixed(2)) : null));
-  }
-
-  function mountToggleBar(chartDom, onChange) {
-    if (!chartDom || !chartDom.parentElement) return null;
-    const idBase = chartDom.id || ("chart-" + Math.random().toString(36).slice(2, 7));
-    const barId = idBase + "-ref-idx-bar";
-    let bar = document.getElementById(barId);
-    if (!bar) {
-      bar = document.createElement("div");
-      bar.id = barId;
-      bar.style.cssText = "display:flex;gap:14px;align-items:center;flex-wrap:wrap;margin:6px 0 4px 0;font-size:12px;user-select:none;";
-      bar.innerHTML = `
-        <span style="opacity:.75;">参考指数（起点=100）：</span>
-        <label style="display:inline-flex;align-items:center;gap:4px;cursor:pointer;">
-          <input type="checkbox" data-ref-code="sh000001">
-          <span>上证指数 (000001)</span>
-        </label>
-        <label style="display:inline-flex;align-items:center;gap:4px;cursor:pointer;">
-          <input type="checkbox" data-ref-code="sh000852">
-          <span>中证1000 (000852)</span>
-        </label>
-      `;
-      chartDom.parentElement.insertBefore(bar, chartDom);
-      bar.querySelectorAll('input[type="checkbox"]').forEach(cb => {
-        cb.addEventListener("change", onChange);
-      });
-    }
-    return bar;
-  }
-
-  function attachToEChartsInstance(chart, chartDom) {
-    if (!chart || !chartDom || chart.__refIndexAttached) return;
-    const opt = chart.getOption ? chart.getOption() : null;
-    if (!opt || !Array.isArray(opt.xAxis) || !opt.xAxis.length) return;
-    const xData = opt.xAxis[0].data;
-    if (!Array.isArray(xData) || !xData.length) return;
-
-    chart.__refIndexAttached = true;
-    const aligned = alignSeriesByDates(xData);
-
-    const applyOverlay = () => {
-      const bar = document.getElementById((chartDom.id || "") + "-ref-idx-bar");
-      const show000001 = !!(bar && bar.querySelector('input[data-ref-code="sh000001"]')?.checked);
-      const show000852 = !!(bar && bar.querySelector('input[data-ref-code="sh000852"]')?.checked);
-
-      const curOpt = chart.getOption();
-      let startIdx = 0;
-      if (Array.isArray(curOpt.dataZoom) && curOpt.dataZoom.length > 0) {
-        const dz = curOpt.dataZoom[0];
-        if (typeof dz.startValue === "number") {
-          startIdx = Math.max(0, Math.floor(dz.startValue));
-        } else if (typeof dz.startValue === "string") {
-          const found = xData.indexOf(dz.startValue);
-          if (found >= 0) startIdx = found;
-        } else if (typeof dz.start === "number") {
-          startIdx = Math.max(0, Math.floor((dz.start / 100) * (xData.length - 1)));
-        }
-      }
-
-      const existing = (curOpt.series || []).filter(
-        s => s && s.name !== "上证指数(基准100)" && s.name !== "中证1000(基准100)"
-      );
-      const extraSeries = [];
-
-      if (show000001) {
-        extraSeries.push({
-          name: "上证指数(基准100)",
-          type: "line",
-          smooth: false,
-          showSymbol: false,
-          lineStyle: { width: 1.6, type: "dashed" },
-          data: calcBase100(aligned.sh000001, startIdx),
-          z: 5
-        });
-      }
-      if (show000852) {
-        extraSeries.push({
-          name: "中证1000(基准100)",
-          type: "line",
-          smooth: false,
-          showSymbol: false,
-          lineStyle: { width: 1.6, type: "dotted" },
-          data: calcBase100(aligned.sh000852, startIdx),
-          z: 5
-        });
-      }
-
-      chart.setOption({ series: existing.concat(extraSeries) }, { notMerge: false, lazyUpdate: true });
-    };
-
-    mountToggleBar(chartDom, applyOverlay);
-    chart.on("datazoom", applyOverlay);
-  }
-
-  function scanCharts() {
-    if (!window.echarts) return;
-    document.querySelectorAll("div").forEach(el => {
-      const inst = window.echarts.getInstanceByDom(el);
-      if (inst) attachToEChartsInstance(inst, el);
-    });
-  }
-
-  window.addEventListener("load", () => {
-    scanCharts();
-    setTimeout(scanCharts, 400);
-    setTimeout(scanCharts, 1200);
-  });
-})();
-</script>
-"""
-
-    if "</body>" in html:
-        html = re.sub(r"<script id=\"ref-index-overlay-data\">.*?</script>\s*", "", html, flags=re.S)
-        html = re.sub(r"<script id=\"ref-index-overlay-runtime\">.*?</script>\s*", "", html, flags=re.S)
-        html = html.replace("</body>", data_script + "\n" + runtime_script + "\n</body>")
-
-    with open(html_path, "w", encoding="utf-8") as f:
-        f.write(html)
-
-
-
-inject_ref_indices_to_tracker(
-    html_path="etf_share_tracker.html",
-    ref_indices_payload={
-        "dates": dates,  # 与你的交易日列表对齐，例如 ["2024-01-02", ...]
-        "sh000001": index_series["sh000001"],  # 上证指数收盘价列表
-        "sh000852": index_series["sh000852"],  # 中证1000收盘价列表
-    },
-)
