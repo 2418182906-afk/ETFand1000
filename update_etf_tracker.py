@@ -899,3 +899,14 @@ window.REF_INDEX_OVERLAY = {json.dumps(ref_indices_payload, ensure_ascii=False)}
 
     with open(html_path, "w", encoding="utf-8") as f:
         f.write(html)
+
+
+
+inject_ref_indices_to_tracker(
+    html_path="etf_share_tracker.html",
+    ref_indices_payload={
+        "dates": dates,  # 与你的交易日列表对齐，例如 ["2024-01-02", ...]
+        "sh000001": index_series["sh000001"],  # 上证指数收盘价列表
+        "sh000852": index_series["sh000852"],  # 中证1000收盘价列表
+    },
+)
