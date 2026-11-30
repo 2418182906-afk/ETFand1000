@@ -45,22 +45,14 @@ HTML_OUT_PATH = os.path.join(BASE_DIR, "etf_share_tracker.html")
 START_DATE = "2024-01-02"
 
 #INDICES_META = [
-#    {"code": "sh000688", "name": "科创50指数", "group": "科创50", "color": "#2b6cb0"},
-#    {"code": "sh000852", "name": "中证1000指数", "group": "中证1000", "color": "#82c91e"},
-#    {"code": "sh000905", "name": "中证500指数", "group": "中证500", "color": "#495057"},
-#    {"code": "sh000016", "name": "上证50指数", "group": "上证50", "color": "#fd7e14"},
-#    {"code": "sh000300", "name": "沪深300指数", "group": "沪深300", "color": "#15aabf"},
-#]
-#
-
-INDICES_META = [
-    {"code": "sh000001", "name": "上证指数", "group": "上证指数", "color": "#d9480f"},
     {"code": "sh000688", "name": "科创50指数", "group": "科创50", "color": "#2b6cb0"},
     {"code": "sh000852", "name": "中证1000指数", "group": "中证1000", "color": "#82c91e"},
     {"code": "sh000905", "name": "中证500指数", "group": "中证500", "color": "#495057"},
     {"code": "sh000016", "name": "上证50指数", "group": "上证50", "color": "#fd7e14"},
     {"code": "sh000300", "name": "沪深300指数", "group": "沪深300", "color": "#15aabf"},
 ]
+
+
 
 ETFS_META = [
     {
@@ -574,81 +566,6 @@ def sync_data(force_full: bool = False) -> dict:
         f"(共 {new_cache['total_days']} 个交易日, 审计标记 {len(core_anomalies)} 条)"
     )
     return new_cache
-
-
-
-def _align_index_to_dates(idx_map: dict, target_dates: list) -> list:
-    if not target_dates:
-        return []
-    sorted_pairs = sorted(
-        (d, v) for d, v in (idx_map or {}).items() if v is not None
-    )
-    out = []
-    ptr = 0
-    last_val = None
-    n = len(sorted_pairs)
-    for d in target_dates:
-        while ptr < n and sorted_pairs[ptr][0] <= d:
-            last_val = sorted_pairs[ptr][1]
-            ptr += 1
-        out.append(last_val if sorted_pairs and d >= sorted_pairs[0][0] else None)
-    return out
-
-
-def build_frontend_payload(cache: dict) -> dict:
-    """将缓存数据整理为前端高密度列式JSON结构（优先输出复权还原后的连续份额序列）"""
-    dates = cache["dates"]
-    raw_indices = cache.get("indices_data", {})
-    indices_series = {
-        code: [raw_indices.get(code, {}).get(day) for day in dates]
-        for code in (item["code"] for item in INDICES_META)
-    }
-
-    adj_source = cache.get("etf_adj_by_date", {})
-    raw_source = cache.get("etf_by_date", {})
-    etf_series = {}
-    for item in ETFS_META:
-        code = item["code"]
-        vals = []
-        for day in dates:
-            raw = raw_source.get(day, {}).get(code)
-            adjusted = adj_source.get(day, {}).get(code, raw)
-            vals.append(round(adjusted, 4) if raw is not None and adjusted is not None else None)
-        etf_series[code] = vals
-
-    broad_market = dict(cache.get("broad_market", {}))
-    b_dates = broad_market.get("dates", [])
-    broad_market["overlay_indices"] = {
-        "sh000001": {
-            "name": "上证指数",
-            "color": "#d9480f",
-            "values": _align_index_to_dates(raw_indices.get("sh000001", {}), b_dates),
-        },
-        "sh000852": {
-            "name": "中证1000指数",
-            "color": "#82c91e",
-            "values": _align_index_to_dates(raw_indices.get("sh000852", {}), b_dates),
-        },
-    }
-
-    return {
-        "updated_at": cache["updated_at"],
-        "start_date": cache["start_date"],
-        "end_date": cache["end_date"],
-        "total_days": cache["total_days"],
-        "dates": dates,
-        "calendar_errors": cache.get("calendar_errors", []),
-        "quote_refresh_unavailable": cache.get("quote_refresh_unavailable", {}),
-        "indices_meta": INDICES_META,
-        "etfs_meta": ETFS_META,
-        "indices_series": indices_series,
-        "etf_series": etf_series,
-        "broad_market": broad_market,
-    }
-
-
-
-
 
 
 
