@@ -44,15 +44,13 @@ HTML_OUT_PATH = os.path.join(BASE_DIR, "etf_share_tracker.html")
 
 START_DATE = "2024-01-02"
 
-#INDICES_META = [
+INDICES_META = [
     {"code": "sh000688", "name": "科创50指数", "group": "科创50", "color": "#2b6cb0"},
     {"code": "sh000852", "name": "中证1000指数", "group": "中证1000", "color": "#82c91e"},
     {"code": "sh000905", "name": "中证500指数", "group": "中证500", "color": "#495057"},
     {"code": "sh000016", "name": "上证50指数", "group": "上证50", "color": "#fd7e14"},
     {"code": "sh000300", "name": "沪深300指数", "group": "沪深300", "color": "#15aabf"},
 ]
-
-
 
 ETFS_META = [
     {
@@ -568,11 +566,6 @@ def sync_data(force_full: bool = False) -> dict:
     return new_cache
 
 
-
-
-
-
-
 def build_frontend_payload(cache: dict) -> dict:
     """将缓存数据整理为前端高密度列式JSON结构（优先输出复权还原后的连续份额序列）"""
     dates = cache["dates"]
@@ -700,5 +693,3 @@ def main():
 
 if __name__ == "__main__":
     main()
-
-
